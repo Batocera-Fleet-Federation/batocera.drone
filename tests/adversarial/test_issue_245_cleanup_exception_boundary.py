@@ -6,6 +6,14 @@ shutdown raises before the callback reaches stop_local_network_workers, unittest
 continues with TemporaryDirectory.cleanup while process-global discovery is
 still using the temporary state database. This UAT injects that close failure
 and records worker state at the actual temp cleanup boundary.
+
+Adjudication (#245 round 3): the failing callback is protected harness code
+(test_issue_152_media_keys_http_malformed_input.py ``stop``; the same
+shutdown-before-stop shape exists in test_issue_152_media_keys_hold_uat.py).
+No application change can make the harness's own later stop call run after
+that callback raises, so this red assertion is an out-of-scope harness
+follow-up, not a blocking #245 gate. The expectation is unchanged; the suite
+stays enabled for scheduled runs and is reported via out_of_scope suite_ids.
 """
 
 from __future__ import annotations
