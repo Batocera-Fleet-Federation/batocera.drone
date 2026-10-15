@@ -711,6 +711,42 @@
         "-s",
         "tests/adversarial",
         "-p",
+        "test_issue_245_protected_harness_runtime_uat.py"
+      ],
+      "disruptive": false,
+      "enabled": true,
+      "id": "adversarial-issue-245-protected-harness-runtime-uat",
+      "name": "Issue #245 protected harness teardown helpers join discovery before temp cleanup",
+      "origin": "adversarial",
+      "requirements": {
+        "credentials": [],
+        "devices": [],
+        "executables": [
+          "python3"
+        ],
+        "files": [
+          "app/drone_api.py",
+          "app/transfer/peer_workers.py",
+          "tests/adversarial/test_issue_152_media_keys_http_malformed_input.py",
+          "tests/adversarial/test_issue_152_media_keys_hold_uat.py",
+          "tests/adversarial/test_issue_163_clone_auth_http_uat.py",
+          "tests/adversarial/test_issue_165_held_identity_vpn_startup.py",
+          "tests/adversarial/test_issue_245_protected_harness_runtime_uat.py"
+        ],
+        "mounts": [],
+        "servers": []
+      },
+      "timeoutSeconds": 180
+    },
+    {
+      "command": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/adversarial",
+        "-p",
         "test_issue_236_tailnet_worker_generation_uat.py"
       ],
       "disruptive": false,
