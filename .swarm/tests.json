@@ -676,6 +676,38 @@
         "-s",
         "tests/adversarial",
         "-p",
+        "test_issue_245_cleanup_exception_boundary.py"
+      ],
+      "disruptive": false,
+      "enabled": true,
+      "id": "adversarial-issue-245-cleanup-exception-boundary",
+      "name": "Issue #245 HTTP shutdown errors cannot skip the LAN worker stop before temp cleanup",
+      "origin": "adversarial",
+      "requirements": {
+        "credentials": [],
+        "devices": [],
+        "executables": [
+          "python3"
+        ],
+        "files": [
+          "app/transfer/peer_workers.py",
+          "tests/adversarial/test_issue_152_media_keys_http_malformed_input.py",
+          "tests/adversarial/test_issue_245_cleanup_exception_boundary.py"
+        ],
+        "mounts": [],
+        "servers": []
+      },
+      "timeoutSeconds": 180
+    },
+    {
+      "command": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/adversarial",
+        "-p",
         "test_issue_245_protected_harness_teardown_uat.py"
       ],
       "disruptive": false,
