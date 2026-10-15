@@ -13,6 +13,38 @@
         "unittest",
         "discover",
         "-s",
+        "tests/adversarial/security",
+        "-p",
+        "test_issue_245_public_http_harness.py"
+      ],
+      "disruptive": false,
+      "enabled": true,
+      "id": "adversarial-security-issue-245-public-http-harness",
+      "name": "Issue #245 runtime UAT never exposes known admin credentials over LAN HTTP",
+      "origin": "adversarial-security",
+      "requirements": {
+        "credentials": [],
+        "devices": [],
+        "executables": [
+          "python3"
+        ],
+        "files": [
+          "app/drone_api.py",
+          "tests/adversarial/security/test_issue_245_public_http_harness.py",
+          "tests/adversarial/test_issue_245_protected_harness_runtime_uat.py"
+        ],
+        "mounts": [],
+        "servers": []
+      },
+      "timeoutSeconds": 180
+    },
+    {
+      "command": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
         "tests/adversarial",
         "-p",
         "test_issue_142_streamdeck_disconnected_uat.py"
