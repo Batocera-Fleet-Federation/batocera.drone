@@ -714,14 +714,26 @@
     bootstrap.Modal.getOrCreateInstance(modal).show();
   }
 
-  function play(kind, it, scope) {
+  async function play(kind, it, scope) {
     const host = scope.querySelector(".nm-player");
     if (!host) return;
     const tag = kind === "music" ? "audio" : "video";
     // `address` is set server-side from this Drone's own paired record only;
-    // never fall back to other item fields (they are peer-supplied).
-    const source = !it.is_local && it.address;
+    // never use other item fields (they are peer-supplied).  A remote item
+    // streams straight from its source and is never proxied through this Drone,
+    // so with no known source address we refuse rather than fall back (#677).
+    let source = it.is_local ? "" : it.address;
+    if (!it.is_local && !source) {
+      try {
+        const found = (await peers()).find((p) => p.drone_id === it.drone_id);
+        source = found && found.address;
+      } catch (err) { source = ""; }
+    }
     const root = source && /^https?:\/\//i.test(String(source)) ? String(source).replace(/\/$/, "") : "";
+    if (!it.is_local && !root) {
+      showToast("Can't reach that Drone directly to play this. Copy it to this Drone to play it.", "warning", 6000);
+      return;
+    }
     const url = root
       ? `${root}/v1/api/media-browse/${kind}/${enc(it.drone_id)}/${enc(it.entry_key)}/stream`
       : `${BASE}/${kind}/${enc(it.drone_id)}/${enc(it.entry_key)}/stream`;
