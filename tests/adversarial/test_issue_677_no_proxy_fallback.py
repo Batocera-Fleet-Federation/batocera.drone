@@ -9,7 +9,10 @@ class NoProxyFallbackUAT(unittest.TestCase):
     def test_remote_movie_without_source_address_is_not_proxied(self):
         # "When streaming an asset like a movie from batocera UI, and that movie
         # is a remote asset, it should always stream directly from the source
-        # rather than proxying through the drone being used." Confidence: high.
+        # rather than proxying through the drone being used."
+        # Adjudicated: that forbids a browsing-Drone proxy URL; it does not
+        # require inventing a <video src> when no source address exists.
+        # Confidence: high.
         script = Path(__file__).resolve().parents[2] / "app/web/static/js/media_browse.js"
         harness = r'''
 const fs = require("fs"), vm = require("vm"), assert = require("assert");
