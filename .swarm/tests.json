@@ -7,6 +7,70 @@
   },
   "suites": [
     {
+      "id": "adversarial-issue-677-seek-range",
+      "name": "Issue #677: movie and music playback seek ranges load",
+      "origin": "adversarial",
+      "enabled": true,
+      "disruptive": false,
+      "command": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/adversarial",
+        "-p",
+        "test_issue_677_seek_range.py"
+      ],
+      "timeoutSeconds": 180,
+      "requirements": {
+        "credentials": [],
+        "devices": [],
+        "executables": [
+          "python3"
+        ],
+        "files": [
+          "app/web/handlers_movies.py",
+          "app/web/handlers_music.py",
+          "tests/adversarial/test_issue_677_seek_range.py"
+        ],
+        "mounts": [],
+        "servers": []
+      }
+    },
+    {
+      "id": "adversarial-issue-677-no-proxy-fallback",
+      "name": "Issue #677: remote playback does not fall back to the browsing Drone",
+      "origin": "adversarial",
+      "enabled": true,
+      "disruptive": false,
+      "command": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/adversarial",
+        "-p",
+        "test_issue_677_no_proxy_fallback.py"
+      ],
+      "timeoutSeconds": 180,
+      "requirements": {
+        "credentials": [],
+        "devices": [],
+        "executables": [
+          "python3",
+          "node"
+        ],
+        "files": [
+          "app/web/static/js/media_browse.js",
+          "tests/adversarial/test_issue_677_no_proxy_fallback.py"
+        ],
+        "mounts": [],
+        "servers": []
+      }
+    },
+    {
       "id": "adversarial-issue-677-also-on-source-address",
       "name": "Issue #677: Available on remote items include direct source address",
       "origin": "adversarial",
