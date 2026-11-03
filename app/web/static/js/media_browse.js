@@ -718,8 +718,10 @@
     const host = scope.querySelector(".nm-player");
     if (!host) return;
     const tag = kind === "music" ? "audio" : "video";
-    const source = !it.is_local && (it.address || it.reachable_url || it.source_url);
-    const root = source ? String(source).replace(/\/$/, "") : "";
+    // `address` is set server-side from this Drone's own paired record only;
+    // never fall back to other item fields (they are peer-supplied).
+    const source = !it.is_local && it.address;
+    const root = source && /^https?:\/\//i.test(String(source)) ? String(source).replace(/\/$/, "") : "";
     const url = root
       ? `${root}/v1/api/media-browse/${kind}/${enc(it.drone_id)}/${enc(it.entry_key)}/stream`
       : `${BASE}/${kind}/${enc(it.drone_id)}/${enc(it.entry_key)}/stream`;

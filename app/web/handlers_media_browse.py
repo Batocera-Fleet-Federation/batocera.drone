@@ -84,31 +84,20 @@ def _browser_source_address(peer: Optional[dict]) -> Optional[str]:
     return f"{parts.scheme}://{host}{suffix}"
 
 
-def _browser_source_address(peer: Optional[dict]) -> Optional[str]:
-    """Address a browser can reach the source Drone on (#677).
+# Peer inventory JSON is untrusted: these keys decide where the *browser*
+# streams from, so they may only ever be set from our own paired-peer record.
+_PEER_URL_FIELDS = ("address", "reachable_url", "source_url")
 
-    ``_peer_address`` resolves the dedicated peer-mTLS port, whose listener
-    serves only ``/peer/*``; the stream route lives on the browser/admin
-    listener, so swap the resolved port for the peer's ``api_port``.
-    """
-    if not peer:
-        return None
-    address = _peer_address(peer)
-    if not address:
-        return None
-    parts = urlsplit(address)
-    host = parts.hostname or ""
-    if not host:
-        return None
-    if ":" in host:
-        host = f"[{host}]"
-    try:
-        port = int(peer.get("api_port") or peer.get("port") or 0)
-    except (TypeError, ValueError):
-        port = 0
-    default = 443 if parts.scheme == "https" else 80
-    suffix = f":{port}" if port and port != default else ""
-    return f"{parts.scheme}://{host}{suffix}"
+
+def _apply_trusted_source_address(item: dict, address: Optional[str]) -> None:
+    """Drop every peer-supplied URL field from a non-local item, then set
+    ``address`` only from this Drone's own paired record (#677)."""
+    if not isinstance(item, dict) or item.get("is_local"):
+        return
+    for field in _PEER_URL_FIELDS:
+        item.pop(field, None)
+    if address:
+        item["address"] = address
 
 
 _ENTRY_KEY_RE = re.compile(r"^[0-9a-f]{1,64}$")
@@ -360,16 +349,18 @@ class HandlersMediaBrowseMixin:
             return
         if kind == "music":
             self._media_overlay_likes(page["items"])
-        source_addresses = {
-            source.drone_id: (_browser_source_address(self._media_peer(source.drone_id)) if not source.is_local else None)
-            for source in sources
-        }
-        for item in page["items"]:
-            if not item.get("is_local"):
-                address = source_addresses.get(str(item.get("drone_id") or ""))
-                if address:
-                    item["address"] = address
+        self._apply_source_addresses(sources, page["items"])
         self._send_json(200, {"media_type": kind, **page})
+
+    def _apply_source_addresses(self, sources, items: list) -> None:
+        addresses = {
+            source.drone_id: _browser_source_address(self._media_peer(source.drone_id))
+            for source in sources
+            if not source.is_local
+        }
+        for item in items:
+            if isinstance(item, dict):
+                _apply_trusted_source_address(item, addresses.get(str(item.get("drone_id") or "")))
 
     def _media_overlay_likes(self, items: list) -> None:
         """``liked`` comes only from this Drone's own stores."""
@@ -462,6 +453,7 @@ class HandlersMediaBrowseMixin:
             return
         item.pop("absolute_path", None)
         item["drone_id"], item["drone_name"], item["is_local"] = drone_id, name, is_local
+        _apply_trusted_source_address(item, None if is_local else _browser_source_address(self._media_peer(drone_id)))
         self._send_json(200, item)
 
     def _handle_media_browse_also_on(self, kind: str, query_params: dict) -> None:
@@ -494,6 +486,7 @@ class HandlersMediaBrowseMixin:
             item for item in page["items"]
             if _media_browse.same_item(kind, reference, item)
         ]
+        self._apply_source_addresses(sources, copies)
         self._send_json(200, {"media_type": kind, "copies": copies, "sources": page["sources"]})
 
     # ------------------------------------------------------- stream / art
