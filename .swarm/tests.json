@@ -5310,6 +5310,37 @@
         "mounts": [],
         "servers": []
       }
+    },
+    {
+      "id": "adversarial-security-issue-677-peer-url-fields-not-trusted",
+      "name": "Security: peer-supplied item URL fields cannot choose the browser's stream source",
+      "origin": "adversarial-security",
+      "enabled": true,
+      "disruptive": false,
+      "command": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/adversarial/security",
+        "-p",
+        "test_issue_677_peer_url_fields_not_trusted.py"
+      ],
+      "timeoutSeconds": 1800,
+      "requirements": {
+        "credentials": [],
+        "devices": [],
+        "executables": [
+          "python3"
+        ],
+        "files": [
+          "app/web/handlers_media_browse.py",
+          "tests/adversarial/security/test_issue_677_peer_url_fields_not_trusted.py"
+        ],
+        "mounts": [],
+        "servers": []
+      }
     }
   ],
   "version": 1
