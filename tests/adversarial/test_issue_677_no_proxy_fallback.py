@@ -31,10 +31,10 @@ assert.strictEqual(typeof context.window.__testPlay, "function", "could not find
     drone_name: "Source"
   }, { querySelector() { return host; } });
   const match = host.innerHTML.match(/<video\b[^>]*\bsrc=["']([^"']+)["']/i);
-  assert(match, "remote movie Play must create a video player");
-  const url = new URL(match[1], "http://browsing-drone.example:8080/");
-  assert.notStrictEqual(url.origin, "http://browsing-drone.example:8080",
-    `remote movie fell back to the browsing drone: ${url.href}`);
+  assert.strictEqual(match, null,
+    "without a known source address, Play must not create a proxied browsing-Drone URL");
+  assert(!host.innerHTML.includes("/v1/api/media-browse/movies/"),
+    "remote movie without a source address must not construct a stream URL");
 })().catch(e => { console.error(e); process.exitCode = 1; });
 '''
         result = subprocess.run(
