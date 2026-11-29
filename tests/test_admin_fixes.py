@@ -378,6 +378,32 @@ class AllSystemsInputGuardTests(unittest.TestCase):
         self.assertTrue((self.host.proc / "4242").exists())
         self.assertEqual(self.host.driver_action("unbind"), "")
 
+    def _attach_usb_parent(self, js_index: int, usb_id: str) -> None:
+        """Give a fake js node a USB parent, like a real pad or stick."""
+        self.host.add_usb_device(usb_id, "054c", "09cc")
+        (self.input / f"js{js_index}" / "device").symlink_to(self.host.devices / usb_id)
+
+    def test_mame_launch_over_the_limit_keeps_the_adapter(self) -> None:
+        # Standalone MAME shows no over-limit crash; pausing the adapter only
+        # yanks already-mapped inputs (e.g. Golden Tee, #770).
+        self.guard.main(["gameStart", "mame", "mame", "mame", "/userdata/roms/mame/gtfore06.zip"])
+        self.assertTrue((self.host.proc / "4242").exists())
+        self.assertEqual(self.host.driver_action("unbind"), "")
+
+    def test_launch_leaves_devices_untouched_when_removal_cannot_reach_the_limit(self) -> None:
+        # 13 devices: 9 grouped single-controller pads plus the daemon's 4
+        # virtual pads.  Pausing the adapter frees only 4, still over the
+        # limit of 8, so the guard must not pay the cost of acting (#770).
+        for index in range(5):
+            self._attach_usb_parent(index, f"1-{index}")
+        for index in range(9, 13):
+            (self.input / f"js{index}").mkdir()
+            self._attach_usb_parent(index, f"2-{index}")
+        self.guard.main(["gameStart", "snes", "libretro", "snes9x", "x.zip"])
+        self.assertTrue((self.host.proc / "4242").exists())
+        self.assertEqual(self.host.driver_action("unbind"), "")
+        self.assertIn("leaving devices untouched", self.guard.LOG_PATH.read_text(encoding="utf-8"))
+
 
 class Switch2GameCubeGuardTests(unittest.TestCase):
     def setUp(self) -> None:
