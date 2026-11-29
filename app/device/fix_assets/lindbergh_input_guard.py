@@ -58,8 +58,11 @@ def load_config():
         "candidate_name_patterns": ["gamecube", "wup-028", "mayflash", "nintendo.*adapter"],
         # "*" guards every system; list system names to restrict it.
         "systems": ["*"],
-        # Systems that legitimately use the GameCube adapter keep it.
-        "adapter_exempt_systems": ["gamecube", "wii", "wiiu", "switch"],
+        # Systems that legitimately use the GameCube adapter keep it.  MAME
+        # is exempt too: standalone MAME shows no over-limit crash, and its
+        # trackball/mouse inputs are never detachable, so pausing the
+        # adapter only yanks already-mapped inputs mid-launch (#770).
+        "adapter_exempt_systems": ["gamecube", "wii", "wiiu", "switch", "mame"],
         "adapter_usb_ids": ["057e:0337"],
         "adapter_daemon_names": ["wii-u-gc-adapter", "wii-u-gc-adapter-daemon"],
     }
@@ -159,6 +162,18 @@ def select_groups_to_detach(groups, overflow, config):
 
 def joystick_count():
     return len(list(SYS_INPUT_ROOT.glob("js*")))
+
+
+def detachable_count(groups, config):
+    """Joystick nodes Step 2 could ever free (multi-port, unprotected groups)."""
+    total = 0
+    for group in groups:
+        if len(group["joysticks"]) < 2:
+            continue
+        if pattern_matches(config["protected_name_patterns"], " ".join(group["names"])):
+            continue
+        total += len(group["joysticks"])
+    return total
 
 
 def find_adapters(config):
@@ -388,10 +403,27 @@ def on_game_start(launcher_pid, system="lindbergh"):
         adapters, daemons = [], []
         detached = []
         try:
+            groups = joystick_groups()
+            adapter_armed = system not in config["adapter_exempt_systems"] and not switch2_guard_owns(system)
+            adapter_targets = [u for u in find_adapters(config) if adapter_bound(u)] if adapter_armed else []
+            daemon_targets = find_daemons(config) if adapter_armed else []
+            if adapter_targets or daemon_targets:
+                # Step 1 only frees joystick nodes without a USB parent (the
+                # adapter's virtual pads); mice/trackballs are never counted.
+                # When even pausing the adapter plus detaching every
+                # detachable group cannot reach the limit, acting only pays
+                # the cost (daemon kill, unbind, udev churn) with zero
+                # benefit, so leave every device untouched (#770).
+                grouped = sum(len(group["joysticks"]) for group in groups)
+                removable = max(0, count - grouped) + detachable_count(groups, config)
+                if removable < count - maximum:
+                    log(f"{system} launch: {count} joysticks exceed {maximum}, but removal would free"
+                        f" at most {removable}; leaving devices untouched")
+                    return
             # Step 1: the GameCube adapter's virtual pads (no USB parent).
-            if system not in config["adapter_exempt_systems"] and not switch2_guard_owns(system):
-                adapters = [u for u in find_adapters(config) if adapter_bound(u)]
-                found = find_daemons(config)
+            if adapter_armed:
+                adapters = adapter_targets
+                found = daemon_targets
                 if adapters or found:
                     daemons = restart_commands(found)
                     save_state(detached, launcher_pid, start_time, adapters, daemons)
