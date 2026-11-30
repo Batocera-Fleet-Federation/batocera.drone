@@ -844,3 +844,55 @@ class AdminFixUiContractTests(unittest.TestCase):
         self.assertIn('async function repairAdminFix(fixId)', source)
         self.assertIn('value="all"', source)
         self.assertIn('class="form-check-input switch-fix-game"', source)
+
+
+class ArcadeInputGuardTests(unittest.TestCase):
+    """Issue #773: arcade sticks and assigned controllers are never detached."""
+
+    def _config(self):
+        return {"protected_name_patterns": [], "candidate_name_patterns": []}
+
+    def _arcade(self, usb_id="1-1"):
+        return {"usb_id": usb_id, "vendor": "0079", "product": "0006",
+                "names": ["DragonRise Zero Delay Encoder"],
+                "joysticks": ["js0", "js1", "js2", "js3"]}
+
+    def _hub(self, usb_id="1-2"):
+        return {"usb_id": usb_id, "vendor": "1234", "product": "5678",
+                "names": ["Generic Hub"],
+                "joysticks": ["js4", "js5", "js6", "js7"]}
+
+    def test_arcade_sticks_survive_on_arcade_systems(self) -> None:
+        for system in ("cave3rd", "cps1", "cps2", "cps3", "capcom1", "capcom2", "capcom3"):
+            selected = lindbergh_input_guard.select_groups_to_detach(
+                [self._arcade(), self._hub()], 4, self._config(), system)
+            self.assertEqual([group["usb_id"] for group in selected], ["1-2"])
+
+    def test_arcade_only_cabinet_is_left_untouched(self) -> None:
+        groups = [dict(self._arcade("1-1"), joysticks=["js0", "js1"]),
+                  dict(self._arcade("1-2"), joysticks=["js2", "js3"])]
+        self.assertEqual(
+            lindbergh_input_guard.select_groups_to_detach(groups, 4, self._config(), "cps2"), [])
+
+    def test_guard_never_detaches_the_last_group(self) -> None:
+        solo = dict(self._hub("9-9"), joysticks=[f"js{i}" for i in range(9)])
+        self.assertEqual(
+            lindbergh_input_guard.select_groups_to_detach([solo], 8, self._config(), "snes"), [])
+
+    def test_assigned_controllers_are_protected(self) -> None:
+        import json
+        from unittest import mock as _mock
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp) / "runtime.json"
+            runtime.write_text(json.dumps({
+                "enabled": True, "default": [], "systems": {
+                    "cave3rd": {"order": [{"kind": "device", "name": "My Stick"}]}},
+                "games": {}}), encoding="utf-8")
+            stick = {"usb_id": "1-1", "vendor": "1234", "product": "5678",
+                     "names": ["My Stick"], "joysticks": ["js0", "js1", "js2", "js3"]}
+            env = {"DRONE_INPUT_GUARD_ASSIGNMENTS_RUNTIME": str(runtime),
+                   "DRONE_INPUT_GUARD_ASSIGNMENTS_CONFIG": str(Path(tmp) / "missing.json")}
+            with _mock.patch.dict("os.environ", env):
+                selected = lindbergh_input_guard.select_groups_to_detach(
+                    [stick, self._hub()], 4, self._config(), "cave3rd")
+            self.assertEqual([group["usb_id"] for group in selected], ["1-2"])

@@ -35,7 +35,30 @@ USB_DEVICES_ROOT = Path(os.environ.get("DRONE_INPUT_GUARD_USB_DEVICES", "/sys/bu
 PROC_ROOT = Path(os.environ.get("DRONE_INPUT_GUARD_PROC", "/proc"))
 SWITCH2_GUARD_CONFIG = USERDATA_ROOT / "system" / "switch2-gamecube-guard" / "config.json"
 SWITCH2_GUARD_STATE = RUNTIME_ROOT / "drone-switch2-gamecube-guard.json"
+ASSIGNMENTS_RUNTIME_ENV = "DRONE_INPUT_GUARD_ASSIGNMENTS_RUNTIME"
+ASSIGNMENTS_CONFIG_ENV = "DRONE_INPUT_GUARD_ASSIGNMENTS_CONFIG"
 STOP_TIMEOUT_SECONDS = 3.0
+
+# Systems whose natural controllers are arcade sticks. Mirrors the "arcade"
+# profile in integrations/controller_assignments/launch_order.py: standalone
+# MAME/FBNeo/Neo-Geo, Capcom CPS 1/2/3, Cave 3rd-generation hardware and the
+# other arcade boards Batocera exposes as their own systems.
+ARCADE_SYSTEMS = frozenset({
+    "mame", "fbneo", "neogeo", "neogeomvs", "neogeocd", "cps1", "cps2", "cps3",
+    "naomi", "naomi2", "atomiswave", "model1", "model2", "model3", "segastv",
+    "hikaru", "daphne", "lindbergh", "namco22", "namco10", "namco11",
+    "namco12", "namco3xx", "namco2x6", "konamigx", "igspgm", "zinc", "gaelco",
+    "cave3rd", "cave", "segasystem32", "arcade", "teknoparrot", "capcom",
+    "capcom1", "capcom2", "capcom3", "cpschanger", "pgm",
+})
+# Vendor/product identities of common arcade stick encoders (DragonRise
+# zero-delay, Xin-Mo, Ultimarc). Matches launch_order._KNOWN_IDS["arcade"].
+ARCADE_USB_IDS = frozenset({("0079", "0006"), ("16c0", "05e1"), ("d209", None)})
+_ARCADE_NAME = re.compile(
+    r"(?<![a-z0-9])(?:arcade|arcade stick|fight ?stick|xin-?mo|dragonrise|"
+    r"ultimarc|ultrastik|zero delay|jamma|i-?pac|encoder)(?![a-z0-9])",
+    re.IGNORECASE,
+)
 UDEV_RESTART_GRACE_SECONDS = 4.0
 
 
@@ -137,7 +160,137 @@ def pattern_matches(patterns, text):
     return False
 
 
-def select_groups_to_detach(groups, overflow, config):
+def _assignment_paths():
+    """Where the Controller Assignments integration keeps its runtime/config."""
+    override_runtime = os.environ.get(ASSIGNMENTS_RUNTIME_ENV)
+    override_config = os.environ.get(ASSIGNMENTS_CONFIG_ENV)
+    candidates = []
+    for override in (override_runtime, override_config):
+        if override:
+            candidates.append(Path(override))
+    for base in (USERDATA_ROOT, Path("/userdata")):
+        candidates.append(base / "system" / "drone-app" / "integrations"
+                          / "controller-assignments" / "state" / "runtime.json")
+        candidates.append(base / "system" / "drone-app" / "integrations"
+                          / "controller-assignments" / "config" / "controller-assignments.json")
+    return candidates
+
+
+def _load_assignment_selectors(system):
+    """Ordered selectors the admin assigned for ``system`` (plus default)."""
+    system = str(system or "").lower()
+    for path in _assignment_paths():
+        try:
+            raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            continue
+        if not isinstance(raw, dict):
+            continue
+        if not raw.get("enabled"):
+            continue
+        systems = raw.get("systems") if isinstance(raw.get("systems"), dict) else {}
+        default = raw.get("default") if isinstance(raw.get("default"), list) else []
+        rule = systems.get(system)
+        if isinstance(rule, dict) and isinstance(rule.get("order"), list):
+            return list(rule["order"]), True
+        if default:
+            return list(default), True
+        games = raw.get("games") if isinstance(raw.get("games"), dict) else {}
+        if systems or default or games:
+            return [], True
+    return [], False
+
+
+def is_arcade_group(group):
+    """True when a sysfs group looks like arcade sticks/encoders."""
+    vendor = str(group.get("vendor") or "").lower()
+    product = str(group.get("product") or "").lower()
+    if (vendor, product) in ARCADE_USB_IDS or (vendor, None) in ARCADE_USB_IDS:
+        return True
+    return bool(_ARCADE_NAME.search(" ".join(group.get("names") or [])))
+
+
+# Vendored mirror of integrations/controller_assignments/launch_order.py
+# classification tables, used when that module cannot be imported (the guard
+# also runs standalone from /userdata/system/scripts). Keep in sync.
+_GUARD_KNOWN_IDS = {
+    "gamecube": {("057e", "0337"), ("0079", "1843"), ("0079", "1844"), ("20d6", "a711")},
+    "n64": {("057e", "2019")},
+    "snes": {("057e", "2017"), ("0583", "2060"), ("0079", "0011"), ("0810", "e501")},
+    "nes": set(),
+    "sega": {("057e", "201e"), ("0ca3", None)},
+    "playstation": {("054c", None), ("0810", "0001"), ("0810", "0003")},
+    "xbox": {("045e", None), ("24c6", None), ("1bad", None), ("0e6f", None), ("28de", "11ff")},
+    "nintendo": {("057e", None), ("0f0d", "00c1")},
+    "arcade": {("0079", "0006"), ("16c0", "05e1"), ("d209", None)},
+}
+_GUARD_NAME_PATTERNS = (
+    ("gamecube", re.compile(r"(?<![a-z0-9])(?:gamecube|game cube|ngc|gc adapter|gamecube adapter|wii u gamecube)(?![a-z0-9])", re.I)),
+    ("n64", re.compile(r"(?<![a-z0-9])(?:n64|nintendo 64|nintendo64|8bitdo 64|64 controller)(?![a-z0-9])", re.I)),
+    ("snes", re.compile(r"(?<![a-z0-9])(?:snes|super nintendo|super famicom|sfc|sn30|sf30|sn30 pro|snes30)(?![a-z0-9])", re.I)),
+    ("nes", re.compile(r"(?<![a-z0-9])(?:nes|famicom|nes30|n30|nes controller.*)(?![a-z0-9])", re.I)),
+    ("sega", re.compile(r"(?<![a-z0-9])(?:sega|genesis|mega ?drive|megadrive|saturn|dreamcast|master ?system|m30|astro city|control pad)(?![a-z0-9])", re.I)),
+    ("playstation", re.compile(r"(?<![a-z0-9])(?:playstation|dualshock ?[1-4]?|dualsense|ps[1-5]|sony|ds[34]|twin usb|twin shock)(?![a-z0-9])", re.I)),
+    ("xbox", re.compile(r"(?<![a-z0-9])(?:x-?box|xinput|x-?input)(?![a-z0-9])", re.I)),
+    ("nintendo", re.compile(r"(?<![a-z0-9])(?:pro controller|joy-?con|nintendo|switch)(?![a-z0-9])", re.I)),
+    ("arcade", re.compile(r"(?<![a-z0-9])(?:arcade|arcade stick|fight ?stick|xin-?mo|dragonrise|ultimarc|ultrastik|zero delay|jamma|i-?pac|encoder)(?![a-z0-9])", re.I)),
+)
+_GUARD_VENDOR_ONLY_ORDER = ("sega", "playstation", "xbox", "nintendo", "arcade")
+
+try:
+    from app.integrations.controller_assignments.launch_order import classify as _integration_classify
+except Exception:
+    try:
+        from integrations.controller_assignments.launch_order import classify as _integration_classify
+    except Exception:
+        _integration_classify = None
+
+
+def _classify_family(name, vendor="", product=""):
+    """Controller family per the Controller Assignments integration."""
+    if _integration_classify is not None:
+        try:
+            return str(_integration_classify(name, vendor, product)).lower()
+        except Exception:
+            pass
+    vendor = str(vendor or "").lower()
+    product = str(product or "").lower()
+    for type_id, ids in _GUARD_KNOWN_IDS.items():
+        if (vendor, product) in ids:
+            return type_id
+    text = str(name or "").replace("_", " ")
+    for type_id, pattern in _GUARD_NAME_PATTERNS:
+        try:
+            if pattern.search(text):
+                return type_id
+        except re.error:
+            continue
+    for type_id in _GUARD_VENDOR_ONLY_ORDER:
+        if (vendor, None) in _GUARD_KNOWN_IDS[type_id]:
+            return type_id
+    return "generic"
+
+
+def _selector_protects(selector, group):
+    if not isinstance(selector, dict):
+        return False
+    if selector.get("kind") == "type":
+        wanted = str(selector.get("type") or "").lower()
+        if wanted == "arcade":
+            return is_arcade_group(group)
+        vendor = str(group.get("vendor") or "")
+        product = str(group.get("product") or "")
+        for name in group.get("names") or []:
+            if _classify_family(name, vendor, product) == wanted:
+                return True
+        return False
+    if selector.get("kind") == "device":
+        wanted = str(selector.get("name") or "").strip()
+        return bool(wanted and wanted in (group.get("names") or []))
+    return False
+def select_groups_to_detach(groups, overflow, config, system=""):
+    system = str(system or "").lower()
+    selectors, _configured = _load_assignment_selectors(system)
     candidates = []
     for group in groups:
         combined_name = " ".join(group["names"])
@@ -146,6 +299,14 @@ def select_groups_to_detach(groups, overflow, config):
         # keeps the generic heuristic focused on multi-port adapters rather
         # than choosing among a cabinet's ordinary controls.
         if count < 2 or pattern_matches(config["protected_name_patterns"], combined_name):
+            continue
+        # Controllers the admin assigned for this system (Admin -> Integrations
+        # -> Controller Assignments) are never detached. Arcade sticks are the
+        # natural controllers for arcade boards (cave3rd, cps1/2/3, ...), so on
+        # those systems they stay attached even without an explicit rule.
+        if any(_selector_protects(selector, group) for selector in selectors):
+            continue
+        if system in ARCADE_SYSTEMS and is_arcade_group(group):
             continue
         preferred = pattern_matches(config["candidate_name_patterns"], combined_name)
         candidates.append((0 if preferred else 1, -count, group["usb_id"], group))
@@ -157,20 +318,38 @@ def select_groups_to_detach(groups, overflow, config):
         removed += -neg_count
         if removed >= overflow:
             break
-    return selected if removed >= overflow else []
+    if removed < overflow:
+        return []
+    # Never leave the cabinet with zero controllers: if detaching the selection
+    # would remove every USB-grouped joystick, keep the most valuable group
+    # (arcade sticks first, then the largest group) attached.
+    grouped_total = sum(len(group["joysticks"]) for group in groups)
+    if grouped_total and removed >= grouped_total:
+        keep = max(selected, key=lambda item: (is_arcade_group(item), len(item["joysticks"])))
+        selected.remove(keep)
+        removed -= len(keep["joysticks"])
+        if removed < overflow:
+            return []
+    return selected
 
 
 def joystick_count():
     return len(list(SYS_INPUT_ROOT.glob("js*")))
 
 
-def detachable_count(groups, config):
+def detachable_count(groups, config, system=""):
     """Joystick nodes Step 2 could ever free (multi-port, unprotected groups)."""
+    system = str(system or "").lower()
+    selectors, _configured = _load_assignment_selectors(system)
     total = 0
     for group in groups:
         if len(group["joysticks"]) < 2:
             continue
         if pattern_matches(config["protected_name_patterns"], " ".join(group["names"])):
+            continue
+        if any(_selector_protects(selector, group) for selector in selectors):
+            continue
+        if system in ARCADE_SYSTEMS and is_arcade_group(group):
             continue
         total += len(group["joysticks"])
     return total
@@ -415,7 +594,7 @@ def on_game_start(launcher_pid, system="lindbergh"):
                 # the cost (daemon kill, unbind, udev churn) with zero
                 # benefit, so leave every device untouched (#770).
                 grouped = sum(len(group["joysticks"]) for group in groups)
-                removable = max(0, count - grouped) + detachable_count(groups, config)
+                removable = max(0, count - grouped) + detachable_count(groups, config, system)
                 if removable < count - maximum:
                     log(f"{system} launch: {count} joysticks exceed {maximum}, but removal would free"
                         f" at most {removable}; leaving devices untouched")
@@ -437,7 +616,7 @@ def on_game_start(launcher_pid, system="lindbergh"):
                     count = joystick_count()
             # Step 2: multi-port USB adapters, only if still over the limit.
             if count > maximum:
-                selected = select_groups_to_detach(joystick_groups(), count - maximum, config)
+                selected = select_groups_to_detach(joystick_groups(), count - maximum, config, system)
                 if not selected and not adapters and not daemons:
                     log(f"{system} launch: {count} joysticks exceed {maximum}, but no safe adapter was found")
                     return
