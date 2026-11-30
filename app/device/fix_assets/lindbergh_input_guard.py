@@ -210,6 +210,67 @@ def is_arcade_group(group):
     return bool(_ARCADE_NAME.search(" ".join(group.get("names") or [])))
 
 
+# Vendored mirror of integrations/controller_assignments/launch_order.py
+# classification tables, used when that module cannot be imported (the guard
+# also runs standalone from /userdata/system/scripts). Keep in sync.
+_GUARD_KNOWN_IDS = {
+    "gamecube": {("057e", "0337"), ("0079", "1843"), ("0079", "1844"), ("20d6", "a711")},
+    "n64": {("057e", "2019")},
+    "snes": {("057e", "2017"), ("0583", "2060"), ("0079", "0011"), ("0810", "e501")},
+    "nes": set(),
+    "sega": {("057e", "201e"), ("0ca3", None)},
+    "playstation": {("054c", None), ("0810", "0001"), ("0810", "0003")},
+    "xbox": {("045e", None), ("24c6", None), ("1bad", None), ("0e6f", None), ("28de", "11ff")},
+    "nintendo": {("057e", None), ("0f0d", "00c1")},
+    "arcade": {("0079", "0006"), ("16c0", "05e1"), ("d209", None)},
+}
+_GUARD_NAME_PATTERNS = (
+    ("gamecube", re.compile(r"(?<![a-z0-9])(?:gamecube|game cube|ngc|gc adapter|gamecube adapter|wii u gamecube)(?![a-z0-9])", re.I)),
+    ("n64", re.compile(r"(?<![a-z0-9])(?:n64|nintendo 64|nintendo64|8bitdo 64|64 controller)(?![a-z0-9])", re.I)),
+    ("snes", re.compile(r"(?<![a-z0-9])(?:snes|super nintendo|super famicom|sfc|sn30|sf30|sn30 pro|snes30)(?![a-z0-9])", re.I)),
+    ("nes", re.compile(r"(?<![a-z0-9])(?:nes|famicom|nes30|n30|nes controller.*)(?![a-z0-9])", re.I)),
+    ("sega", re.compile(r"(?<![a-z0-9])(?:sega|genesis|mega ?drive|megadrive|saturn|dreamcast|master ?system|m30|astro city|control pad)(?![a-z0-9])", re.I)),
+    ("playstation", re.compile(r"(?<![a-z0-9])(?:playstation|dualshock ?[1-4]?|dualsense|ps[1-5]|sony|ds[34]|twin usb|twin shock)(?![a-z0-9])", re.I)),
+    ("xbox", re.compile(r"(?<![a-z0-9])(?:x-?box|xinput|x-?input)(?![a-z0-9])", re.I)),
+    ("nintendo", re.compile(r"(?<![a-z0-9])(?:pro controller|joy-?con|nintendo|switch)(?![a-z0-9])", re.I)),
+    ("arcade", re.compile(r"(?<![a-z0-9])(?:arcade|arcade stick|fight ?stick|xin-?mo|dragonrise|ultimarc|ultrastik|zero delay|jamma|i-?pac|encoder)(?![a-z0-9])", re.I)),
+)
+_GUARD_VENDOR_ONLY_ORDER = ("sega", "playstation", "xbox", "nintendo", "arcade")
+
+try:
+    from app.integrations.controller_assignments.launch_order import classify as _integration_classify
+except Exception:
+    try:
+        from integrations.controller_assignments.launch_order import classify as _integration_classify
+    except Exception:
+        _integration_classify = None
+
+
+def _classify_family(name, vendor="", product=""):
+    """Controller family per the Controller Assignments integration."""
+    if _integration_classify is not None:
+        try:
+            return str(_integration_classify(name, vendor, product)).lower()
+        except Exception:
+            pass
+    vendor = str(vendor or "").lower()
+    product = str(product or "").lower()
+    for type_id, ids in _GUARD_KNOWN_IDS.items():
+        if (vendor, product) in ids:
+            return type_id
+    text = str(name or "").replace("_", " ")
+    for type_id, pattern in _GUARD_NAME_PATTERNS:
+        try:
+            if pattern.search(text):
+                return type_id
+        except re.error:
+            continue
+    for type_id in _GUARD_VENDOR_ONLY_ORDER:
+        if (vendor, None) in _GUARD_KNOWN_IDS[type_id]:
+            return type_id
+    return "generic"
+
+
 def _selector_protects(selector, group):
     if not isinstance(selector, dict):
         return False
@@ -217,11 +278,12 @@ def _selector_protects(selector, group):
         wanted = str(selector.get("type") or "").lower()
         if wanted == "arcade":
             return is_arcade_group(group)
-        try:
-            return bool(re.search(r"(?<![a-z0-9])" + re.escape(wanted) + r"(?![a-z0-9])",
-                                   " ".join(group.get("names") or []), re.IGNORECASE))
-        except re.error:
-            return False
+        vendor = str(group.get("vendor") or "")
+        product = str(group.get("product") or "")
+        for name in group.get("names") or []:
+            if _classify_family(name, vendor, product) == wanted:
+                return True
+        return False
     if selector.get("kind") == "device":
         wanted = str(selector.get("name") or "").strip()
         return bool(wanted and wanted in (group.get("names") or []))
