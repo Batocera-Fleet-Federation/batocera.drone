@@ -1,11 +1,21 @@
 #!/usr/bin/env python3
-"""Batocera game hook that keeps every game within a safe joystick budget.
+"""Batocera game hook that keeps games within a safe joystick budget.
 
-Emulators such as RetroArch and LinuxLoader can crash ("stack smashing
-detected") when too many joystick devices exist at launch.  At gameStart this
-hook counts them and, only when over the limit, first stops the Wii U GameCube
-adapter daemon (its four virtual pads have no USB parent) and then unbinds
-multi-port USB controller adapters.  Everything is restored at gameStop.
+LinuxLoader can crash ("stack smashing detected") when too many joystick
+devices exist at launch.  At gameStart this hook counts them on every system.
+Light-gun nodes are left out of the count, as SDL (which the emulators use)
+does not list them as joysticks either.  Only for the systems in
+``detach_systems`` (Lindbergh by default) and only when over the limit, it
+first stops the Wii U GameCube adapter daemon (its four virtual pads have no
+USB parent) and then unbinds multi-port USB controller adapters.  Everything
+is restored at gameStop.
+
+Removing devices is limited to those systems because emulatorlauncher reads the
+player-to-joystick-index assignment before gameStart hooks run.  Removing a
+device afterwards renumbers every later joystick, so an emulator that addresses
+controllers by index (RetroArch, MAME, ...) ends up listening to the wrong or
+missing devices, and arcade sticks stop responding.  On other systems the hook
+only logs that the count is over the limit.
 
 Installed and removed by Batocera Drone's Admin Fixes page.  Batocera invokes
 executable files in /userdata/system/scripts for gameStart and gameStop events.
@@ -79,8 +89,11 @@ def load_config():
         "max_joysticks": 8,
         "protected_name_patterns": ["sinden", "light[ -]?gun"],
         "candidate_name_patterns": ["gamecube", "wup-028", "mayflash", "nintendo.*adapter"],
-        # "*" guards every system; list system names to restrict it.
+        # "*" checks every system; list system names to restrict it.
         "systems": ["*"],
+        # Only these systems may have devices removed (see the module docstring:
+        # removal renumbers the controllers emulatorlauncher already assigned).
+        "detach_systems": ["lindbergh"],
         # Systems that legitimately use the GameCube adapter keep it.  MAME
         # is exempt too: standalone MAME shows no over-limit crash, and its
         # trackball/mouse inputs are never detachable, so pausing the
@@ -99,8 +112,8 @@ def load_config():
         defaults["max_joysticks"] = max(1, min(32, int(raw.get("max_joysticks", 8))))
     except (TypeError, ValueError):
         pass
-    for key in ("protected_name_patterns", "candidate_name_patterns", "systems", "adapter_exempt_systems",
-                "adapter_usb_ids", "adapter_daemon_names"):
+    for key in ("protected_name_patterns", "candidate_name_patterns", "systems", "detach_systems",
+                "adapter_exempt_systems", "adapter_usb_ids", "adapter_daemon_names"):
         if isinstance(raw.get(key), list):
             values = [str(value).strip() for value in raw[key] if str(value).strip()]
             defaults[key] = [value.lower() for value in values] if key != "protected_name_patterns" and key != "candidate_name_patterns" else values
@@ -333,8 +346,19 @@ def select_groups_to_detach(groups, overflow, config, system=""):
     return selected
 
 
-def joystick_count():
-    return len(list(SYS_INPUT_ROOT.glob("js*")))
+def joystick_count(config=None):
+    """Joystick nodes that SDL would list: light guns are not joysticks there.
+
+    Without ``config`` this is the raw number of js nodes.
+    """
+    patterns = config["protected_name_patterns"] if config else []
+    count = 0
+    for js_path in SYS_INPUT_ROOT.glob("js*"):
+        name = read_text(js_path / "device" / "name")
+        if name and patterns and pattern_matches(patterns, name):
+            continue
+        count += 1
+    return count
 
 
 def detachable_count(groups, config, system=""):
@@ -573,10 +597,14 @@ def on_game_start(launcher_pid, system="lindbergh"):
         restore_locked("stale-state recovery")
         maximum = config["max_joysticks"]
         # Count every joystick node, including Bluetooth/platform devices that
-        # cannot be detached through a USB parent.
-        count = joystick_count()
+        # cannot be detached through a USB parent, but not light guns.
+        count = joystick_count(config)
         if count <= maximum:
             log(f"{system} launch: {count} joystick devices; no guard action needed")
+            return
+        if "*" not in config["detach_systems"] and system not in config["detach_systems"]:
+            log(f"{system} launch: {count} joysticks exceed {maximum}; left connected because removing "
+                "devices would renumber this game's controllers (not in detach_systems)")
             return
         start_time = proc_start_time(launcher_pid)
         adapters, daemons = [], []
@@ -593,7 +621,9 @@ def on_game_start(launcher_pid, system="lindbergh"):
                 # detachable group cannot reach the limit, acting only pays
                 # the cost (daemon kill, unbind, udev churn) with zero
                 # benefit, so leave every device untouched (#770).
-                grouped = sum(len(group["joysticks"]) for group in groups)
+                # Light guns are left out of ``count``, so leave them out here too.
+                grouped = sum(1 for group in groups for name in group["names"]
+                              if not pattern_matches(config["protected_name_patterns"], name))
                 removable = max(0, count - grouped) + detachable_count(groups, config, system)
                 if removable < count - maximum:
                     log(f"{system} launch: {count} joysticks exceed {maximum}, but removal would free"
@@ -613,7 +643,7 @@ def on_game_start(launcher_pid, system="lindbergh"):
                     for usb_id in adapters:
                         write_driver_action({"usb_id": usb_id, "driver": "usb"}, "unbind")
                         log(f"temporarily detached GameCube adapter {usb_id}")
-                    count = joystick_count()
+                    count = joystick_count(config)
             # Step 2: multi-port USB adapters, only if still over the limit.
             if count > maximum:
                 selected = select_groups_to_detach(joystick_groups(), count - maximum, config, system)
@@ -626,7 +656,7 @@ def on_game_start(launcher_pid, system="lindbergh"):
                     detached.append(group)
                     log(f"temporarily detached USB device {group['usb_id']} ({', '.join(group['names'])})")
             save_state(detached, launcher_pid, start_time, adapters, daemons)
-            log(f"{system} launch: joystick devices -> {joystick_count()} (limit {maximum})")
+            log(f"{system} launch: joystick devices -> {joystick_count(config)} (limit {maximum})")
         except OSError as error:
             log(f"failed to apply input guard: {error}")
             restore_locked("start failure")

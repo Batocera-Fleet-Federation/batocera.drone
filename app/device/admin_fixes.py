@@ -62,11 +62,12 @@ FIX_CATALOG = (
     {
         "id": LINDBERGH_INPUT_GUARD_ID,
         "name": "Input-device guard (all systems)",
-        "summary": "Prevents games from crashing at startup when too many controllers are connected, by pausing spare adapters while the game runs.",
-        "applies_to": "All systems (RetroArch, LinuxLoader and other emulators)",
+        "summary": "Checks the controller count at every game start and, for Lindbergh, pauses spare adapters so LinuxLoader does not crash when too many controllers are connected.",
+        "applies_to": "Checks all systems; pauses adapters only for Sega Lindbergh (LinuxLoader)",
         "details": [
             "RetroArch, LinuxLoader and other emulators initialize joystick support before a game starts. On affected Batocera builds, that initialization can abort (\"stack smashing detected\") when more than eight joystick devices are connected.",
-            "At every gameStart event, this guard counts /sys/class/input/js*. Controllers assigned for that system in Admin -> Integrations -> Controller Assignments are never detached, and arcade sticks stay attached on arcade systems (cave3rd, CPS 1/2/3 and the other arcade boards). If the total exceeds eight, it first stops the Wii U GameCube adapter daemon and unbinds the adapter (its four virtual pads have no USB parent), unless the game is a GameCube, Wii, Wii U or Switch title or the Switch 2 guard manages it. If still over, it temporarily unbinds multi-port USB controller adapters and protects light guns. Single controllers are never selected automatically.",
+            "At every gameStart event, this guard counts /sys/class/input/js*, leaving out light guns (SDL does not list them as joysticks). If the total exceeds eight on a system in detach_systems (Lindbergh by default), it first stops the Wii U GameCube adapter daemon and unbinds the adapter (its four virtual pads have no USB parent), unless the game is a GameCube, Wii, Wii U or Switch title or the Switch 2 guard manages it. If still over, it temporarily unbinds multi-port USB controller adapters and protects light guns. Controllers assigned for that system in Admin -> Integrations -> Controller Assignments are never detached, and arcade sticks stay attached on arcade systems. Single controllers are never selected automatically.",
+            "Other systems are only logged. Batocera assigns each player's joystick index before gameStart hooks run, so removing a device then would renumber every later controller and leave emulators such as RetroArch and MAME listening to the wrong devices (arcade sticks stop responding).",
             "At gameStop it binds the adapters again and restarts the GameCube adapter daemon. A detached watchdog also restores it if emulatorlauncher exits without delivering gameStop, and stale state is repaired at the next launch. A reboot restores USB binding naturally as an additional safety net.",
         ],
         "changes": [
@@ -75,7 +76,7 @@ FIX_CATALOG = (
             "Writes activity to /userdata/system/logs/input-device-guard.log",
             "Does not modify Batocera's read-only system image or emulator files",
         ],
-        "caution": "Only when more than eight joysticks are connected: a selected adapter (usually the GameCube adapter) is unavailable while the game runs and is restored when it exits.",
+        "caution": "Only for Lindbergh games with more than eight joysticks connected: a selected adapter (usually the GameCube adapter) is unavailable while the game runs and is restored when it exits.",
     },
     {
         "id": SWITCH2_GAMECUBE_GUARD_ID,
@@ -411,6 +412,7 @@ def _enable_lindbergh_input_guard(settings: Settings) -> None:
         "max_joysticks": 8,
         "protected_name_patterns": ["sinden", "light[ -]?gun"],
         "candidate_name_patterns": ["gamecube", "wup-028", "mayflash", "nintendo.*adapter"],
+        "detach_systems": ["lindbergh"],
     }
     _atomic_write(paths["config"], (json.dumps(config, indent=2, sort_keys=True) + "\n").encode("utf-8"), 0o644)
     _atomic_write(paths["hook"], source, 0o755)

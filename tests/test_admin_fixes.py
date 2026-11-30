@@ -310,7 +310,7 @@ class InstalledFixAssetTests(unittest.TestCase):
 
 
 class AllSystemsInputGuardTests(unittest.TestCase):
-    """The input-device guard runs on every system and can pause the GameCube adapter."""
+    """The input-device guard checks every system but pauses the GameCube adapter only for detach_systems."""
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -353,17 +353,44 @@ class AllSystemsInputGuardTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
         self.guard = guard
 
-    def test_snes_launch_over_the_limit_pauses_the_adapter_then_restores_it(self) -> None:
-        self.guard.main(["gameStart", "snes", "libretro", "snes9x", "/userdata/roms/snes/Mario.zip"])
+    def test_lindbergh_launch_over_the_limit_pauses_the_adapter_then_restores_it(self) -> None:
+        self.guard.main(["gameStart", "lindbergh", "lindbergh-loader", "", "/userdata/roms/lindbergh/vt3.zip"])
         self.assertEqual(self.host.driver_action("unbind"), "5-1.4")
         self.assertFalse((self.host.proc / "4242").exists())
         self.assertNotEqual(self.host.driver_action("unbind"), "3-1")
         (self.host.devices / "5-1.4" / "driver").rmdir()  # the kernel drops the driver link on unbind
         with mock.patch.object(self.guard, "start_daemon") as start:
-            self.guard.main(["gameStop", "snes", "libretro", "snes9x", "/userdata/roms/snes/Mario.zip"])
+            self.guard.main(["gameStop", "lindbergh", "lindbergh-loader", "", "/userdata/roms/lindbergh/vt3.zip"])
         self.assertEqual(self.host.driver_action("bind"), "5-1.4")
         start.assert_called_once_with(["/usr/bin/wii-u-gc-adapter"])
         self.assertFalse(self.guard.STATE_PATH.exists())
+
+    def test_other_systems_over_the_limit_keep_every_controller(self) -> None:
+        # emulatorlauncher has already assigned joystick indexes; removing the
+        # adapter's pads would shift the arcade sticks onto the wrong indexes.
+        for system in ("cps1", "mame", "snes"):
+            self.guard.main(["gameStart", system, "libretro", "fbneo", "x.zip"])
+        self.assertTrue((self.host.proc / "4242").exists())
+        self.assertEqual(self.host.driver_action("unbind"), "")
+        self.assertFalse(self.guard.STATE_PATH.exists())
+        self.assertIn("not in detach_systems", self.guard.LOG_PATH.read_text(encoding="utf-8"))
+
+    def test_configured_detach_systems_extend_adapter_removal(self) -> None:
+        self.guard.CONFIG_PATH.write_text(json.dumps({"detach_systems": ["lindbergh", "CPS1"]}), encoding="utf-8")
+        self.guard.main(["gameStart", "cps1", "libretro", "fbneo", "x.zip"])
+        self.assertEqual(self.host.driver_action("unbind"), "5-1.4")
+
+    def test_light_guns_are_not_counted_toward_the_limit(self) -> None:
+        # Four sticks, the adapter's four pads and four light-gun nodes are 12
+        # js nodes but only eight SDL joysticks, which is at the limit.
+        (self.input / "js0").rmdir()
+        for index in range(9, 13):
+            (self.input / f"js{index}" / "device").mkdir(parents=True)
+            (self.input / f"js{index}" / "device" / "name").write_text("Sinden lightgun\n", encoding="utf-8")
+        self.assertEqual(self.guard.joystick_count(self.guard.load_config()), 8)
+        self.guard.main(["gameStart", "lindbergh", "lindbergh-loader", "", "x.zip"])
+        self.assertTrue((self.host.proc / "4242").exists())
+        self.assertEqual(self.host.driver_action("unbind"), "")
 
     def test_under_the_limit_changes_nothing(self) -> None:
         for index in range(5, 9):
@@ -373,6 +400,7 @@ class AllSystemsInputGuardTests(unittest.TestCase):
         self.assertEqual(self.host.driver_action("unbind"), "")
 
     def test_gamecube_systems_and_switch2_keep_the_adapter(self) -> None:
+        self.guard.CONFIG_PATH.write_text(json.dumps({"detach_systems": ["*"]}), encoding="utf-8")
         for system in ("gamecube", "switch2"):
             self.guard.main(["gameStart", system, "e", "c", "x.rom"])
         self.assertTrue((self.host.proc / "4242").exists())
@@ -399,7 +427,7 @@ class AllSystemsInputGuardTests(unittest.TestCase):
         for index in range(9, 13):
             (self.input / f"js{index}").mkdir()
             self._attach_usb_parent(index, f"2-{index}")
-        self.guard.main(["gameStart", "snes", "libretro", "snes9x", "x.zip"])
+        self.guard.main(["gameStart", "lindbergh", "lindbergh-loader", "", "x.zip"])
         self.assertTrue((self.host.proc / "4242").exists())
         self.assertEqual(self.host.driver_action("unbind"), "")
         self.assertIn("leaving devices untouched", self.guard.LOG_PATH.read_text(encoding="utf-8"))

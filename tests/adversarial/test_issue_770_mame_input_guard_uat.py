@@ -159,7 +159,7 @@ class Issue770MameInputGuardTests(unittest.TestCase):
         # (14-4=10 > 8 here)". All ten grouped pads are singletons, so
         # Step 2 provably no-ops and the guard must not pay the cost of
         # acting (daemon kill, unbind, udev churn) with zero benefit.
-        self.guard.main(["gameStart", "snes", "libretro", "snes9x", "x.zip"])
+        self.guard.main(["gameStart", "lindbergh", "lindbergh-loader", "", "x.zip"])
         self.assertTrue((self.host.proc / "4242").exists())
         self.assertEqual(self.host.driver_action("unbind"), "")
         self.assertIn("leaving devices untouched", self._log())
@@ -173,7 +173,7 @@ class Issue770MameInputGuardTests(unittest.TestCase):
             (self.input / f"js{index}" / "device").unlink()
             (self.input / f"js{index}").rmdir()
         self.assertEqual(self.guard.joystick_count(), 12)
-        self.guard.main(["gameStart", "snes", "libretro", "snes9x", "x.zip"])
+        self.guard.main(["gameStart", "lindbergh", "lindbergh-loader", "", "x.zip"])
         self.assertFalse((self.host.proc / "4242").exists())
         self.assertEqual(self.host.driver_action("unbind"), FakeGuardHost.ADAPTER)
         self.assertNotIn("leaving devices untouched", self._log())
@@ -181,8 +181,8 @@ class Issue770MameInputGuardTests(unittest.TestCase):
     def test_protected_multifunction_group_is_not_counted_as_detachable(self) -> None:
         # "protects light guns": a multi-port Sinden group must not inflate
         # the removable estimate. 13 nodes: 4 virtual + a 4-node protected
-        # Sinden group + 5 singletons. True removable is 4 < overflow 5, so
-        # the guard must stay untouched; counting the guns would wrongly act.
+        # Sinden group + 5 singletons. The guns are neither detachable nor
+        # counted toward the limit.
         for index in range(10):
             link = self.input / f"js{index}" / "device"
             if link.is_symlink():
@@ -208,10 +208,14 @@ class Issue770MameInputGuardTests(unittest.TestCase):
         self.assertEqual(len(sinden_group["joysticks"]), 4)
         self.assertEqual(self.guard.detachable_count(groups, config), 0)
         self.assertEqual(self.guard.joystick_count(), 13)
-        self.guard.main(["gameStart", "snes", "libretro", "snes9x", "x.zip"])
-        self.assertTrue((self.host.proc / "4242").exists())
-        self.assertEqual(self.host.driver_action("unbind"), "")
-        self.assertIn("leaving devices untouched", self._log())
+        # Light guns are not SDL joysticks, so the guarded count is nine: one
+        # over. Pausing the adapter's four virtual pads covers it, and the
+        # protected Sinden group is never unbound.
+        self.assertEqual(self.guard.joystick_count(config), 9)
+        self.guard.main(["gameStart", "lindbergh", "lindbergh-loader", "", "x.zip"])
+        self.assertFalse((self.host.proc / "4242").exists())
+        self.assertEqual(self.host.driver_action("unbind"), "5-1.4")
+        self.assertNotIn("7-1", self._log())
 
     def test_singleton_groups_are_never_detachable(self) -> None:
         # Issue: "every USB group is a singleton (verified by running the
