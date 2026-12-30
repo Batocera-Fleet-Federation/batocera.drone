@@ -107,15 +107,41 @@ class GameRuntime:
                 self._sleep(poll_seconds)
         return True
 
-    def wait_for_start(self, rom_path: str, timeout: float, poll_seconds: float = 0.25) -> Optional[dict]:
+    def wait_for_start(self, rom_path: str, timeout: float, poll_seconds: float = 0.25,
+                       *, idle_timeout: Optional[float] = None) -> Optional[dict]:
+        """Wait for the ROM's emulator process; ``None`` when it was never seen.
+
+        With ``idle_timeout``, stop early once EmulationStation has kept saying
+        that no game is running for that long: the launch already failed, faster
+        than this poll could see. An unreachable API never shortens the wait.
+        """
         deadline = self._clock() + max(0.0, float(timeout))
+        idle_since: Optional[float] = None
         while True:
             game = self.get_active_game()
             if game and same_rom(game.get("rom_path", ""), rom_path):
                 return game
+            if idle_timeout is not None and self._es_api is not None:
+                if game is None and self._es_api.running_game() is False:
+                    if idle_since is None:
+                        idle_since = self._clock()
+                    elif self._clock() - idle_since >= idle_timeout:
+                        return None
+                else:
+                    idle_since = None
             if self._clock() >= deadline:
                 return None
             self._sleep(poll_seconds)
+
+    def stays_running(self, rom_path: str, seconds: float, poll_seconds: float = 0.25) -> bool:
+        """False when the ROM's emulator process goes away within ``seconds``."""
+        deadline = self._clock() + max(0.0, float(seconds))
+        while self._clock() < deadline:
+            self._sleep(poll_seconds)
+            game = self.get_active_game()
+            if not game or not same_rom(game.get("rom_path", ""), rom_path):
+                return False
+        return True
 
     # -- lifecycle subscriptions (used by contextual profile rules) ----------
     def subscribe(self, listener: GameListener) -> None:

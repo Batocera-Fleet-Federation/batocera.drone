@@ -30,6 +30,13 @@ LAUNCHING_GAME = "LAUNCHING_GAME"
 RUNNING = "RUNNING"
 ERROR = "ERROR"
 
+# emulatorlauncher exists for about a second even when it rejects its arguments
+# or the emulator dies at once, so seeing the process is not yet a success.
+START_STABLE_SECONDS = 3.0
+# EmulationStation reporting "no game" this long after accepting a launch means
+# the launch failed; do not hold the keys for the whole start timeout.
+START_IDLE_SECONDS = 15.0
+
 
 class LaunchGameCoordinator:
     def __init__(
@@ -129,8 +136,13 @@ class LaunchGameCoordinator:
         if launch_result.get("status") != "accepted":
             return done("error", stage=launch_result.get("stage", "launch"), previous_game=previous_summary,
                         error=launch_result.get("error"))
-        observed = self.game_runtime.wait_for_start(validation["launch_path"], self.start_timeout)
+        observed = self.game_runtime.wait_for_start(validation["launch_path"], self.start_timeout,
+                                                    idle_timeout=START_IDLE_SECONDS)
         if observed is None:
             return done("launch-unconfirmed", previous_game=previous_summary,
                         message="EmulationStation accepted the launch, but the game was not observed starting yet.")
+        if not self.game_runtime.stays_running(validation["launch_path"], START_STABLE_SECONDS):
+            return done("error", stage="start", previous_game=previous_summary,
+                        error="The game closed again right after starting. See es_launch_stderr.log in "
+                              "/userdata/system/logs for the reason.")
         return done("launched", previous_game=previous_summary, pid=observed.get("pid"))

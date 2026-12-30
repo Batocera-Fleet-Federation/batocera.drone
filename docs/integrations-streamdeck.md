@@ -310,7 +310,9 @@ if active:
     GameRuntime.wait_for_exit(exit_timeout)      # polls; never a blind sleep
     timeout -> ERROR "did not exit ... new game was not launched"
 state LAUNCHING_GAME -> GameLauncher.launch(game)
-GameRuntime.wait_for_start(rom, launch_confirm_timeout) -> RUNNING | launch-unconfirmed
+GameRuntime.wait_for_start(rom, launch_confirm_timeout) -> launch-unconfirmed when never seen
+                (ends after 15 s if ES keeps reporting that no game is running)
+GameRuntime.stays_running(rom, 3 s) -> RUNNING | error (stage "start": the game closed at once)
 ```
 
 **Concurrency (v1):** one transition at a time across threads *and* processes

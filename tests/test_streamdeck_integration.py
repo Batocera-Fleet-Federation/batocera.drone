@@ -60,8 +60,8 @@ class FakeRepository:
 
 
 class FakeRuntime:
-    def __init__(self, active=None, exits=True, starts=True, events=None):
-        self.active, self.exits, self.starts = active, exits, starts
+    def __init__(self, active=None, exits=True, starts=True, events=None, stable=True):
+        self.active, self.exits, self.starts, self.stable = active, exits, starts, stable
         self.events = events if events is not None else []
 
     def get_active_game(self):
@@ -76,9 +76,12 @@ class FakeRuntime:
             self.active = None
         return self.exits
 
-    def wait_for_start(self, path, timeout):
+    def wait_for_start(self, path, timeout, idle_timeout=None):
         self.events.append('wait-start')
         return {'pid': 42, 'rom_path': path} if self.starts else None
+
+    def stays_running(self, path, seconds):
+        return self.stable
 
 
 class FakeLauncher:
@@ -342,6 +345,14 @@ class LaunchTests(unittest.TestCase):
         coordinator, _, _ = self.make(starts=False)
         self.assertEqual(coordinator.launch({'id': 'new'})['status'], 'launch-unconfirmed')
 
+    def test_game_that_dies_right_after_starting_is_an_error_and_frees_the_keys(self):
+        coordinator, _, _ = self.make()
+        coordinator.game_runtime.stable = False
+        result = coordinator.launch({'id': 'new'})
+        self.assertEqual((result['status'], result['stage']), ('error', 'start'))
+        coordinator.game_runtime.stable = True
+        self.assertEqual(coordinator.launch({'id': 'new'})['status'], 'launched')
+
     def test_competing_launch_is_rejected_until_transition_finishes(self):
         coordinator, _, launcher = self.make()
         entered, release = threading.Event(), threading.Event()
@@ -471,6 +482,33 @@ class GameTests(TemporaryPaths):
         self.assertTrue(runtime.wait_for_exit(.5))
         runtime.poll()
         self.assertEqual(events, ['game-start', 'game-stop'])
+
+    def start_runtime(self, detector, running_game):
+        clock = [0.0]
+        api = SimpleNamespace(running_game=lambda: running_game(clock[0]))
+        return GameRuntime(detector=lambda: detector(clock[0]), es_api=api, clock=lambda: clock[0],
+                           sleep=lambda s: clock.__setitem__(0, clock[0] + s)), clock
+
+    def test_start_wait_ends_early_only_while_es_reports_no_game(self):
+        runtime, clock = self.start_runtime(lambda now: None, lambda now: False)
+        self.assertIsNone(runtime.wait_for_start('/roms/game', 45, idle_timeout=15))
+        self.assertAlmostEqual(clock[0], 15, delta=.5)
+        # ES busy launching, unreachable, or no idle limit: the full timeout applies.
+        for answer, limit in ((True, 15), (None, 15), (False, None)):
+            runtime, clock = self.start_runtime(lambda now: None, lambda now: answer)
+            self.assertIsNone(runtime.wait_for_start('/roms/game', 45, idle_timeout=limit))
+            self.assertGreaterEqual(clock[0], 45)
+        game = {'system_name': 'snes', 'rom_path': '/roms/game', 'pid': 1}
+        runtime, _ = self.start_runtime(lambda now: game if now >= 10 else None, lambda now: False)
+        self.assertEqual(runtime.wait_for_start('/roms/game', 45, idle_timeout=15)['pid'], 1)
+
+    def test_stays_running_detects_an_emulator_that_quits_at_once(self):
+        game = {'system_name': 'mame', 'rom_path': '/roms/game', 'pid': 1}
+        runtime, _ = self.start_runtime(lambda now: game if now < 1 else None, lambda now: False)
+        self.assertFalse(runtime.stays_running('/roms/game', 3))
+        runtime, clock = self.start_runtime(lambda now: game, lambda now: True)
+        self.assertTrue(runtime.stays_running('/roms/game', 3))
+        self.assertGreaterEqual(clock[0], 3)
 
 
 class LifecycleTests(TemporaryPaths):
